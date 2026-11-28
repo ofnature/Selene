@@ -997,10 +997,23 @@ public sealed class SelenePlugin : IDalamudPlugin
             case RunCommand.ConfirmMission: _missionWindows.ConfirmMission(_run.MissionId); break;
             case RunCommand.OpenLog: _missionWindows.OpenLog(); break;
             case RunCommand.SelectRecipe: _missionWindows.SelectRecipe(); break;
-            case RunCommand.StartCraft: _hephaestus.CraftSelected(MissionRun.CraftAmount); break;
+            // [SUPERSEDED 2026-11-15 — each start is followed by Hephaestus.FinishUnderGearGate: the mission in hand is finished under the gear gate]
+            // case RunCommand.StartCraft: _hephaestus.CraftSelected(MissionRun.CraftAmount); break;
+            // case RunCommand.StartCraftStep:
+            //     if (_run.Step is { } step)
+            //         _hephaestus.CraftItem(step.RecipeId, step.Count);
+            //     break;
+            case RunCommand.StartCraft:
+                _hephaestus.CraftSelected(MissionRun.CraftAmount);
+                _hephaestus.FinishUnderGearGate(MissionRun.GearFloorPercent);
+                break;
             case RunCommand.StartCraftStep:
                 if (_run.Step is { } step)
+                {
                     _hephaestus.CraftItem(step.RecipeId, step.Count);
+                    _hephaestus.FinishUnderGearGate(MissionRun.GearFloorPercent);
+                }
+
                 break;
             case RunCommand.StopAfterItem: _hephaestus.RequestStopAfterRun(); break;
             case RunCommand.Report: _missionWindows.Report(); break;

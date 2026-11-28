@@ -59,6 +59,90 @@ public class MissionRunTests
         Assert.False(run.Active);
     }
 
+    // ---- the clock gains time (the user, 2026-11-28: a tier completed under a minute, the bonus time came, and it was turned in) ----
+
+    /// <summary>Crafted to the margin, the stop asked for, Hephaestus still on the item in hand.</summary>
+    private MissionRun FinishingForTheClock()
+    {
+        var run = Started();
+        Tick(run, Obs(Idle));
+        Tick(run, Obs(Busy, clock: 298));
+        Assert.Equal(RunCommand.StopAfterItem, Tick(run, Obs(Busy, clock: MissionRun.StopMarginSeconds, score: 1800)));
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Busy, clock: 50, score: 1800)));
+        return run;
+    }
+
+    /// <summary>
+    /// The item in hand completed a tier and the game added time: the mission is NOT reported. Hephaestus
+    /// closed the log when it stopped, so the log is opened and the recipe picked again; then it is crafted
+    /// to the margin a second time and reported.
+    /// </summary>
+    [Fact]
+    public void WhenTheItemInHandWinsBonusTime_TheMissionIsCraftedOn_NotReported()
+    {
+        var run = FinishingForTheClock();
+
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Idle, clock: 170, score: 2600, log: false)));
+        Assert.Equal(RunPhase.OpeningLog, run.Phase);
+        Assert.Equal("The clock gained time (2:50 left) — crafting on", run.Status);
+
+        Assert.Equal(RunCommand.OpenLog, Tick(run, Obs(Idle, clock: 169, score: 2600, log: false)));
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Idle, clock: 166, score: 2600), 3));
+        Assert.Equal(RunCommand.SelectRecipe, Tick(run, Obs(Idle, clock: 165, score: 2600)));
+        Assert.Equal(RunCommand.StartCraft, Tick(run, Obs(Idle, clock: 162, score: 2600), 3));
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Busy, clock: 160, score: 2600)));
+        Assert.Equal(RunPhase.Crafting, run.Phase);
+
+        // The second time round ends as any run does.
+        Assert.Equal(RunCommand.StopAfterItem, Tick(run, Obs(Busy, clock: MissionRun.StopMarginSeconds, score: 2600)));
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Idle, clock: 20, score: 3400, log: false)));
+        Assert.Equal(RunPhase.Reporting, run.Phase);
+        Assert.Equal(RunCommand.Report, Tick(run, Obs(Idle, clock: 19, score: 3400, log: false)));
+    }
+
+    /// <summary>The game adds the time a moment after the item lands: Report is not pressed once the clock shows it.</summary>
+    [Fact]
+    public void BonusTimeThatShowsAfterTheItemLanded_StillStopsTheReport()
+    {
+        var run = FinishingForTheClock();
+
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Idle, clock: 30, score: 2600)));
+        Assert.Equal(RunPhase.Reporting, run.Phase);
+
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Idle, clock: 150, score: 2600)));
+        Assert.Equal(RunPhase.StartingCraft, run.Phase); // the log was still open
+        Assert.Equal(RunCommand.StartCraft, Tick(run, Obs(Idle, clock: 149, score: 2600)));
+    }
+
+    /// <summary>Time gained, but not enough to finish another item in: it is reported.</summary>
+    [Fact]
+    public void BonusTimeThatLeavesTheClockUnderTheMargin_IsNotCraftedOn()
+    {
+        var run = FinishingForTheClock();
+
+        Assert.Equal(RunCommand.None, Tick(run, Obs(Idle, clock: MissionRun.StopMarginSeconds, score: 2600)));
+        Assert.Equal(RunPhase.Reporting, run.Phase);
+        Assert.Equal(RunCommand.Report, Tick(run, Obs(Idle, clock: MissionRun.StopMarginSeconds - 1, score: 2600)));
+    }
+
+    /// <summary>For class points a Master mission is reported as soon as it is ranked: time gained does not keep it going.</summary>
+    [Fact]
+    public void WithTheGoalRankReached_BonusTimeIsNotCraftedOn()
+    {
+        static RunObservation Ranked(HephaestusStatus hephaestus, int clock, uint score, MissionRank rank)
+            => new(new MissionState(true, 1319, 8, Mission, score, rank, new uint[] { 1395, 1396, 1397 }, 0, 0, clock), hephaestus, true);
+
+        var run = new MissionRun(_ => new MissionPlan(Timed: true, ReportAt: MissionRank.Gold));
+        Assert.True(run.Start(Obs(Idle), Picked, _now));
+        Tick(run, Obs(Idle));
+        Tick(run, Obs(Busy, clock: 298));
+        Assert.Equal(RunCommand.StopAfterItem, Tick(run, Ranked(Busy, MissionRun.StopMarginSeconds, 1800, MissionRank.None)));
+
+        Assert.Equal(RunCommand.None, Tick(run, Ranked(Idle, 170, 2600, MissionRank.Gold)));
+        Assert.Equal(RunPhase.Reporting, run.Phase);
+        Assert.Equal(RunCommand.Report, Tick(run, Ranked(Idle, 169, 2600, MissionRank.Gold)));
+    }
+
     public static TheoryData<string, string> Refusals => new()
     {
         { "zone", "not in a Cosmic Exploration zone" },

@@ -13,8 +13,13 @@ namespace Selene.Features.Missions;
 /// <param name="RunHalt">Why its craft run halted: "None", "GearGate", "OutOfMaterials", ...</param>
 /// <param name="GearConditionPercent">The lowest condition of the gear on; -1 = this Hephaestus does not say.</param>
 /// <param name="GearGatePercent">Under this it starts no synthesis; -1 = this Hephaestus does not say.</param>
+/// <param name="RunGearFloorPercent">
+/// The floor the work in hand may go down to under the gate, by a caller's request
+/// (<c>Hephaestus.FinishUnderGearGate</c>, 2026-11-15); 0 = none, or this Hephaestus does not say.
+/// </param>
 public sealed record HephaestusStatus(
-    bool Available, bool Busy, bool CanResume, string Status, string RunHalt, int GearConditionPercent, int GearGatePercent)
+    bool Available, bool Busy, bool CanResume, string Status, string RunHalt, int GearConditionPercent, int GearGatePercent,
+    int RunGearFloorPercent = 0)
 {
     public static readonly HephaestusStatus Absent = new(false, false, false, "Hephaestus is not loaded.", "None", -1, -1);
 
@@ -44,7 +49,8 @@ public sealed record HephaestusStatus(
                 root.TryGetProperty("Status", out var status) && status.ValueKind == JsonValueKind.String ? status.GetString() ?? string.Empty : string.Empty,
                 root.TryGetProperty("RunHalt", out var halt) && halt.ValueKind == JsonValueKind.String ? halt.GetString() ?? "None" : "None",
                 Number(root, "GearConditionPercent"),
-                Number(root, "GearGatePercent"));
+                Number(root, "GearGatePercent"),
+                System.Math.Max(0, Number(root, "RunGearFloorPercent")));
         }
         catch (JsonException)
         {

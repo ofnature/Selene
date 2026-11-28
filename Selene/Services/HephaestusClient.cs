@@ -20,6 +20,7 @@ public sealed class HephaestusClient
     private readonly ICallGateSubscriber<uint, int, bool> _craftItem;
     private readonly ICallGateSubscriber<uint, bool> _changeJob;
     private readonly ICallGateSubscriber<bool> _requestStopAfterRun;
+    private readonly ICallGateSubscriber<int, bool> _finishUnderGearGate;
 
     public HephaestusClient(IDalamudPluginInterface pluginInterface)
     {
@@ -30,6 +31,7 @@ public sealed class HephaestusClient
         _craftItem = pluginInterface.GetIpcSubscriber<uint, int, bool>("Hephaestus.CraftItem");
         _changeJob = pluginInterface.GetIpcSubscriber<uint, bool>("Hephaestus.ChangeJob");
         _requestStopAfterRun = pluginInterface.GetIpcSubscriber<bool>("Hephaestus.RequestStopAfterRun");
+        _finishUnderGearGate = pluginInterface.GetIpcSubscriber<int, bool>("Hephaestus.FinishUnderGearGate");
     }
 
     /// <summary>What it answered last, or why it did not.</summary>
@@ -96,6 +98,28 @@ public sealed class HephaestusClient
         }
     }
 
+    /// <summary>
+    /// <c>Hephaestus.FinishUnderGearGate</c>: the work just started may go on under Hephaestus's gear gate, down
+    /// to <paramref name="floorPercent"/> (never under its own 5%) - so a mission whose gear crosses the gate
+    /// part-way is finished, not cut short. For that work only: every start needs its own call. Asked right
+    /// after a craft start, so it is ADDED to what <see cref="LastAction"/> says of the start. Fail-open: an
+    /// older Hephaestus has no such gate, and its gate then holds as before. The status's
+    /// <c>RunGearFloorPercent</c> is the verdict. NOT SEEN IN GAME when written (2026-11-15).
+    /// </summary>
+    public void FinishUnderGearGate(int floorPercent)
+    {
+        try
+        {
+            LastAction += _finishUnderGearGate.InvokeFunc(floorPercent)
+                ? $" · FinishUnderGearGate({floorPercent}): taken"
+                : $" · FinishUnderGearGate({floorPercent}): not taken — nothing in hand, or the gear is under the floor already";
+        }
+        catch
+        {
+            LastAction += " · FinishUnderGearGate: this Hephaestus has no such gate (an older build)";
+        }
+    }
+
     /// <summary><c>Hephaestus.RequestStopAfterRun</c>: finish the synthesis in hand, start nothing more, leave the stance.</summary>
     public void RequestStopAfterRun()
     {
@@ -130,6 +154,7 @@ public sealed class HephaestusClient
             var status = HephaestusStatus.Parse(_queueStatusJson.InvokeFunc(), _isBusy.InvokeFunc());
             Status = $"Hephaestus {version}: {(status.Busy ? "busy" : "idle")}"
                      + (status.ReportsGear ? $" · gear {status.GearConditionPercent}% (gate {status.GearGatePercent}%)" : " · does not report its gear gate (an older build)")
+                     + (status.RunGearFloorPercent > 0 ? $" · this work down to {status.RunGearFloorPercent}% by request" : string.Empty)
                      + (status.RunHalt != "None" ? $" · halted: {status.RunHalt}" : string.Empty)
                      + (status.Status.Length > 0 ? $" · \"{status.Status}\"" : string.Empty);
             return status;

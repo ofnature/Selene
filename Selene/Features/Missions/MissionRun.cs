@@ -133,6 +133,14 @@ public sealed class MissionRun
     public const int CraftAmount = 999;
 
     /// <summary>
+    /// How far under Hephaestus's gear gate a mission in hand may be finished (the user, 2026-11-15: "not turn
+    /// in a mission if we drop to 19% during a mission, just have it finish and then turn in"), asked of
+    /// <c>Hephaestus.FinishUnderGearGate</c> after each craft start. 5 is Hephaestus's own lowest: it takes
+    /// nothing under it. The repair follows before the next mission.
+    /// </summary>
+    public const int GearFloorPercent = 5;
+
+    /// <summary>
     /// With this little left on the clock, no new item is started: the one in hand is finished and the
     /// mission reported. An item took up to 93 s in the user's runs (Hephaestus's notes); what the game does
     /// with a score when the clock runs out mid-craft is NOT known, so it is not allowed to come to that.
@@ -159,6 +167,9 @@ public sealed class MissionRun
     private DateTime _deadline;
     private DateTime _nextCommandAt;
     private int _attempts;
+
+    /// <summary>The run went to finish the item in hand because the CLOCK was nearly out - not for a rank, not because Hephaestus stopped.</summary>
+    private bool _finishingForClock;
 
     /// <param name="planFor">
     /// How each mission is to be run (added 2026-11-14 for the missions that are not Master ones: untimed,
@@ -249,6 +260,7 @@ public sealed class MissionRun
         MissionId = target;
         _plan = plan;
         _step = 0;
+        _finishingForClock = false;
 
         if (mission.InMission)
         {
@@ -288,6 +300,7 @@ public sealed class MissionRun
         MissionId = offered[0];
         _plan = MissionPlan.Master;
         _step = 0;
+        _finishingForClock = false;
         LastScore = 0;
         Enter(RunPhase.OpeningBoard, now, StepDeadline, $"Re-roll: opening the mission board for mission {MissionId}, to abandon it");
         return true;
@@ -462,14 +475,16 @@ public sealed class MissionRun
                 // A timed mission: never past the margin. (An untimed one has no clock to see.)
                 if (_plan.Timed && (clock is not { } remaining || remaining <= StopMarginSeconds))
                 {
+                    _finishingForClock = true;
                     Enter(RunPhase.Finishing, now, FinishDeadline,
                         clock == null ? "The clock cannot be seen — finishing the item in hand" : $"{clock} s left — finishing the item in hand");
                     return busy ? RunCommand.StopAfterItem : RunCommand.None;
                 }
 
                 // The user's goal for a ranked mission: the rank is there, so nothing more is started.
-                if (_plan.ReportAt is { } goal && mission.Rank != MissionRank.Failed && mission.Rank >= goal)
+                if (GoalReached(mission))
                 {
+                    _finishingForClock = false;
                     Enter(RunPhase.Finishing, now, FinishDeadline, $"{mission.Rank} reached — finishing the item in hand");
                     return busy ? RunCommand.StopAfterItem : RunCommand.None;
                 }
@@ -489,6 +504,7 @@ public sealed class MissionRun
                     if (mission.Score == 0)
                         return HaltNone($"Hephaestus stopped before anything was scored ({why})");
 
+                    _finishingForClock = false;
                     Enter(RunPhase.Reporting, now, ReportDeadline, $"Hephaestus stopped ({why}) — reporting what was made");
                     return RunCommand.None;
                 }
@@ -501,6 +517,12 @@ public sealed class MissionRun
             case RunPhase.Finishing:
                 if (!busy)
                 {
+                    // [SUPERSEDED 2026-11-28 — the clock is looked at once more first: a tier completed by the item in hand adds time]
+                    // Enter(RunPhase.Reporting, now, ReportDeadline, "Reporting");
+                    // return RunCommand.None;
+                    if (ClockGained(mission) is { } more)
+                        return CraftOn(obs, now, more);
+
                     Enter(RunPhase.Reporting, now, ReportDeadline, "Reporting");
                     return RunCommand.None;
                 }
@@ -518,6 +540,10 @@ public sealed class MissionRun
                     return RunCommand.None;
                 }
 
+                // The game may add the time a moment after the item lands: looked at before every press of Report.
+                if (ClockGained(mission) is { } regained)
+                    return CraftOn(obs, now, regained);
+
                 return Try(RunCommand.Report, now, "The report did not go through", ReportAttempts);
 
             case RunPhase.Abandoning:
@@ -533,6 +559,38 @@ public sealed class MissionRun
             default:
                 return RunCommand.None;
         }
+    }
+
+    /// <summary>The user's goal rank for this mission is there (a Master mission played to the clock has none).</summary>
+    private bool GoalReached(MissionState mission)
+        => _plan.ReportAt is { } goal && mission.Rank != MissionRank.Failed && mission.Rank >= goal;
+
+    /// <summary>
+    /// The seconds on the clock when it has GAINED time since the run went to finish for it (the user,
+    /// 2026-11-28: "i completed a tier with the clock under a minute and got the bonus time but turned in the
+    /// mission instead of going for more points" - a Master mission's clock is extended when a score tier is
+    /// completed). Only when the clock is back over the margin, so another item can still be finished; only
+    /// for a mission crafted from the log (one recipe), and not when the goal rank is there. Null = report.
+    /// </summary>
+    private int? ClockGained(MissionState mission)
+        => _finishingForClock && _plan.Timed && _plan.Steps == null && !GoalReached(mission)
+           && mission.ClockSeconds is { } left && left > StopMarginSeconds
+            ? left
+            : null;
+
+    /// <summary>
+    /// Back to crafting with the time gained. Hephaestus closed the crafting log when it was asked to stop
+    /// after the item, so the log is opened and the recipe picked again unless it is still on screen.
+    /// </summary>
+    private RunCommand CraftOn(RunObservation obs, DateTime now, int left)
+    {
+        _finishingForClock = false;
+        var status = $"The clock gained time ({left / 60}:{left % 60:00} left) — crafting on";
+        if (obs.LogOpen)
+            Enter(RunPhase.StartingCraft, now, StartDeadline, status);
+        else
+            Enter(RunPhase.OpeningLog, now, StepDeadline, status);
+        return RunCommand.None;
     }
 
     /// <summary>The same command again only after <see cref="Pace"/>, at most <see cref="MaxAttempts"/> times, never past the deadline.</summary>

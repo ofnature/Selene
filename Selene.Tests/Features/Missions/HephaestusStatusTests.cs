@@ -27,6 +27,14 @@ public class HephaestusStatusTests
         Assert.StartsWith("gear is at 12%", status.Status);
     }
 
+    /// <summary>The floor a caller asked for (Hephaestus.FinishUnderGearGate, 2026-11-15) is read; a Hephaestus that does not send it has none.</summary>
+    [Fact]
+    public void TheFloorUnderTheGate_IsRead_AndIsNoneWhenNotSent()
+    {
+        Assert.Equal(5, HephaestusStatus.Parse("""{"GearConditionPercent":18,"GearGatePercent":20,"RunGearFloorPercent":5}""", busy: true).RunGearFloorPercent);
+        Assert.Equal(0, HephaestusStatus.Parse(Full, busy: false).RunGearFloorPercent);
+    }
+
     /// <summary>Hephaestus's own rule: exactly at the gate still crafts.</summary>
     [Theory]
     [InlineData(19, false)]
